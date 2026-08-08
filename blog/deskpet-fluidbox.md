@@ -43,7 +43,7 @@ IMU，从「判断方向」升级成了「驱动物理世界」。
 完整演示如下：
 
 <video
-  src="images/fluidbox-demo.MOV"
+  src="images/fluidbox-demo-subtitled.mp4"
   poster="images/fluidbox-demo.jpg"
   controls
   muted

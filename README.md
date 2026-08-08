@@ -211,12 +211,34 @@ Selected protocol tags:
 | Host -> Device | `0x04` | Chat text complete |
 | Host -> Device | `0x05` | Speech/action done, return to Idle |
 | Host -> Device | `0x15` | Error text |
+| Host -> Device | `0x60` | DeskPet motion: action, intensity, repetitions |
 
 Usage JSON is still written to RX for the dashboard:
 
 ```json
 { "s": 45, "sr": 120, "w": 28, "wr": 7200, "st": "allowed", "t": 52380, "d": "Sat, 17 May 2026", "ok": true }
 ```
+
+## GPT-Live Head Motion
+
+The macOS daemon owns the persistent BLE connection. A local Unix socket lets
+Codex / ChatGPT Desktop trigger movement without opening a second BLE client:
+
+```bash
+~/.clawdmeter-daemon/deskpetctl nod
+~/.clawdmeter-daemon/deskpetctl shake --intensity gentle --repetitions 2
+~/.clawdmeter-daemon/deskpetctl center
+```
+
+The four-byte RX packet is `[0x60, action, intensity, repetitions]`. Actions are
+`0x01` nod, `0x02` shake, and `0x03` center. Intensity is `0x00` gentle or
+`0x01` normal; repetitions are clamped to one or two by the host.
+
+The two MG90S servos must use an independent 5V/2A-3A supply with its ground
+connected to ESP32 GND. Signal defaults are GPIO1 for pan and GPIO3 for tilt;
+these are the TF-card pads and cannot be used together with a TF card. Override
+`DESKPET_PAN_PIN` and `DESKPET_TILT_PIN` in `firmware/platformio.ini` when the
+physical wiring changes. Do not power either servo from the board's 3.3V pin.
 
 ## Development Notes
 

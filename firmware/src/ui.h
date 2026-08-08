@@ -6,6 +6,7 @@ enum screen_t {
     SCREEN_USAGE,
     SCREEN_COUNTDOWN,
     SCREEN_CLOCK,
+    SCREEN_FLUIDBOX,
     SCREEN_CHAT,
     SCREEN_LIGHT,
     SCREEN_POMODORO,
@@ -17,6 +18,7 @@ void ui_update(const UsageData* data);
 void ui_tick_anim(void);
 void ui_tick_countdown(void);
 void ui_tick_clock(void);
+void ui_tick_fluidbox(void);
 void ui_tick_chat(void);
 void ui_chat_voice_press(void);
 void ui_chat_voice_release(bool real_audio);

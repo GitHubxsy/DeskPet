@@ -123,3 +123,11 @@ Bash daemon (`daemon/Codex-usage-daemon.sh`) reads OAuth token, polls Anthropic 
 - `...0003` TX — firmware notifies ack/nack (daemon doesn't subscribe).
 - `...0004` REQ — firmware fires `0x01` notify in `onSubscribe` if `has_received_data` is false. Daemon subscribes via `setsid bash -c "stdbuf -oL dbus-monitor … | awk …"`; awk drops a flag file the inner loop picks up. See the `feedback_dbus_monitor_pipe` memory for the three subtle gotchas (pipe buffering, busctl-exits race, `wait` blocking on pipeline jobs).
 - Voice commands use the same REQ notify characteristic: `0x50` start (`sample_rate`, `channels`), `0x51` PCM16 chunks, `0x52` end, `0x53` abort. The daemon wraps PCM as WAV, transcribes with `voice_control.py`, then passes the transcript through the existing natural-language lamp control path. Runtime copies still live under `~/.clawdmeter-daemon`.
+
+## GPT-Live DeskPet movement
+
+- When the user explicitly asks DeskPet to nod, shake its head, or return to center during Codex voice chat, run `~/.clawdmeter-daemon/deskpetctl nod`, `shake`, or `center` respectively.
+- Add `--intensity gentle` for a subtle response and `--repetitions 2` only when the user asks for emphasis. Never loop movements indefinitely.
+- The CLI talks to the already-connected daemon through `~/.clawdmeter-daemon/deskpet.sock`; do not start a second Bleak connection.
+- BLE RX motion packets are `[0x60, action, intensity, repetitions]`. Firmware processes them through the non-blocking `motion_tick()` state machine.
+- Servo signals default to GPIO1 (pan) and GPIO3 (tilt), the otherwise-unused TF pads. Servos require an independent 5V/2A-3A supply with common ground. Never use GPIO18 or power the servos from 3.3V.

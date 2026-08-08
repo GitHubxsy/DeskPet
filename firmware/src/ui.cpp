@@ -9,6 +9,7 @@
 #include "icons.h"
 #include "display_cfg.h"
 #include "usage_rate.h"
+#include "fluidbox.h"
 
 // Custom fonts (scaled for 314 PPI, ~1.9x from original 165 PPI)
 LV_FONT_DECLARE(font_tiempos_56);
@@ -1204,6 +1205,7 @@ void ui_init(void) {
     init_usage_screen(scr);
     init_countdown_screen(scr);
     init_clock_screen(scr);
+    fluidbox_init(scr);
     init_chat_screen(scr);
     init_light_screen(scr);
     init_pomodoro_screen(scr);
@@ -1352,12 +1354,17 @@ void ui_tick_clock(void) {
     lv_label_set_text_fmt(lbl_clock_secs, "%02d", cur % 60);
 }
 
+void ui_tick_fluidbox(void) {
+    fluidbox_tick();
+}
+
 static screen_t prev_non_splash_screen = SCREEN_CHAT;
 // Hide the battery indicator on the splash screen — the icon is visually
 // noisy over the pixel-art creature animations.
 static void apply_battery_visibility(void) {
     if (!battery_img) return;
-    if (current_screen == SCREEN_SPLASH || current_screen == SCREEN_CHAT) {
+    if (current_screen == SCREEN_SPLASH || current_screen == SCREEN_CHAT ||
+        current_screen == SCREEN_FLUIDBOX) {
         lv_obj_add_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_clear_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
@@ -1378,6 +1385,7 @@ void ui_show_screen(screen_t screen) {
     lv_obj_add_flag(chat_container, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(light_container, LV_OBJ_FLAG_HIDDEN);
     if (pomo_container) lv_obj_add_flag(pomo_container, LV_OBJ_FLAG_HIDDEN);
+    fluidbox_hide();
     splash_hide();
 
     switch (screen) {
@@ -1392,6 +1400,9 @@ void ui_show_screen(screen_t screen) {
     case SCREEN_CLOCK:
         lv_obj_clear_flag(clock_container, LV_OBJ_FLAG_HIDDEN);
         clock_last_shown = -1;  // force a re-render on the first tick
+        break;
+    case SCREEN_FLUIDBOX:
+        fluidbox_show();
         break;
     case SCREEN_CHAT:
         lv_obj_clear_flag(chat_container, LV_OBJ_FLAG_HIDDEN);
@@ -1411,7 +1422,7 @@ void ui_show_screen(screen_t screen) {
 
     // Hide the logo overlay on Splash and Chat so those screens keep a clean canvas.
     if (logo_img) {
-        if (screen == SCREEN_SPLASH || screen == SCREEN_CHAT) {
+        if (screen == SCREEN_SPLASH || screen == SCREEN_CHAT || screen == SCREEN_FLUIDBOX) {
             lv_obj_add_flag(logo_img, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_clear_flag(logo_img, LV_OBJ_FLAG_HIDDEN);
@@ -1428,7 +1439,8 @@ void ui_cycle_screen(void) {
     switch (current_screen) {
     case SCREEN_USAGE:     next = SCREEN_COUNTDOWN; break;
     case SCREEN_COUNTDOWN: next = SCREEN_CLOCK; break;
-    case SCREEN_CLOCK:     next = SCREEN_CHAT; break;
+    case SCREEN_CLOCK:     next = SCREEN_FLUIDBOX; break;
+    case SCREEN_FLUIDBOX:  next = SCREEN_CHAT; break;
     case SCREEN_CHAT:      next = SCREEN_SPLASH; break;
     case SCREEN_LIGHT:     next = SCREEN_POMODORO; break;
     case SCREEN_POMODORO:  next = SCREEN_USAGE; break;

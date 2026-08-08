@@ -12,6 +12,7 @@
 #include "usage_rate.h"
 #include "voice.h"
 #include "deskpet_anim.h"
+#include "motion.h"
 
 // Physical buttons (global, screen-independent):
 //   BTN_BACK   (GPIO 0)  — left, enter Ask; hold on Ask for voice
@@ -296,6 +297,10 @@ void setup() {
     // Init BLE data channel
     ble_init();
 
+    // Init the two-axis DeskPet head. Servos use an independent 5V supply;
+    // only signal and ground are shared with this board.
+    motion_init();
+
     // Init the on-board ES7210 microphone path for Ask-page voice commands.
     voice_init();
 
@@ -323,6 +328,8 @@ static void handle_rotation_change(void) {
     static uint8_t  ramp_step = 0;  // 0=idle, 1-4=ramping
     static uint32_t ramp_last = 0;
 
+    if (ui_get_current_screen() == SCREEN_FLUIDBOX) return;
+
     uint8_t rot = imu_get_rotation();
     if (rot != last_rotation) {
         gfx->setBrightness(0);
@@ -349,11 +356,13 @@ void loop() {
     ui_tick_anim();
     ui_tick_countdown();
     ui_tick_clock();
+    ui_tick_fluidbox();
     ui_tick_chat();
     ui_tick_pomodoro();
     ui_tick_nudge();
     voice_tick();
     ble_tick();
+    motion_tick();
     power_tick();
     imu_tick();
     splash_tick();

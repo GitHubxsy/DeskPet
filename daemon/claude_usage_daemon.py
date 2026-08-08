@@ -12,6 +12,7 @@ import asyncio
 import getpass
 import json
 import math
+import os
 import re
 import signal
 import subprocess
@@ -22,6 +23,8 @@ from pathlib import Path
 import httpx
 from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
+
+from deskpet_protocol import encode_motion_packet, parse_motion_request
 
 try:
     import deepseek_chat
@@ -44,6 +47,7 @@ except ImportError:
 DEVICE_NAME = "Clawdmeter"
 SERVICE_UUID = "4c41555a-4465-7669-6365-000000000001"
 RX_CHAR_UUID = "4c41555a-4465-7669-6365-000000000002"
+TX_CHAR_UUID = "4c41555a-4465-7669-6365-000000000003"
 REQ_CHAR_UUID = "4c41555a-4465-7669-6365-000000000004"
 
 POLL_INTERVAL = 60
@@ -59,6 +63,12 @@ VOICE_TRANSCRIBE_TIMEOUT = 15.0
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 CREDENTIALS_PATH = Path.home() / ".claude" / ".credentials.json"
 SAVED_ADDR_FILE = Path.home() / ".config" / "claude-usage-monitor" / "ble-address"
+DESKPET_SOCKET_PATH = Path(
+    os.environ.get(
+        "DESKPET_SOCKET",
+        str(Path.home() / ".clawdmeter-daemon" / "deskpet.sock"),
+    )
+)
 
 API_URL = "https://api.anthropic.com/v1/messages"
 API_HEADERS_TEMPLATE = {
@@ -440,6 +450,62 @@ class Session:
         log(f"Sending: {data.decode()}")
         return await self._write(data)
 
+    async def write_motion(self, packet: bytes) -> bool:
+        """Write a motion packet and require an explicit firmware ACK."""
+        async with self.write_lock:
+            try:
+                await self.client.write_gatt_char(RX_CHAR_UUID, packet, response=False)
+                raw = bytes(await self.client.read_gatt_char(TX_CHAR_UUID))
+                reply = json.loads(raw.decode())
+                if reply.get("ack") is True:
+                    return True
+                log(f"DeskPet motion rejected by firmware: {reply}")
+                return False
+            except (BleakError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:
+                log(f"DeskPet motion ACK failed: {exc}")
+                return False
+
+    async def handle_motion_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        response: dict[str, object]
+        try:
+            raw = await asyncio.wait_for(reader.readline(), timeout=3.0)
+            if not raw:
+                raise ValueError("empty request")
+            command = parse_motion_request(json.loads(raw.decode()))
+            if not await self.write_motion(encode_motion_packet(command)):
+                raise RuntimeError("firmware did not acknowledge the motion command")
+            response = {
+                "ok": True,
+                "action": command.action,
+                "intensity": command.intensity,
+                "repetitions": command.repetitions,
+            }
+            log(
+                "DeskPet motion: "
+                f"{command.action} {command.intensity} {command.repetitions}x"
+            )
+        except (asyncio.TimeoutError, UnicodeDecodeError, json.JSONDecodeError,
+                ValueError, RuntimeError) as exc:
+            response = {"ok": False, "error": str(exc)}
+        writer.write(json.dumps(response, separators=(",", ":")).encode() + b"\n")
+        try:
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async def start_motion_server(self) -> asyncio.AbstractServer:
+        DESKPET_SOCKET_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        DESKPET_SOCKET_PATH.unlink(missing_ok=True)
+        server = await asyncio.start_unix_server(
+            self.handle_motion_client, path=str(DESKPET_SOCKET_PATH)
+        )
+        DESKPET_SOCKET_PATH.chmod(0o600)
+        log(f"DeskPet control socket: {DESKPET_SOCKET_PATH}")
+        return server
+
     async def handle_chat(self, idx: int) -> None:
         """Answer a preset question selected by the device."""
         if not 0 <= idx < len(CHAT_QUESTIONS):
@@ -676,13 +742,15 @@ async def connect_and_run(address: str, stop_event: asyncio.Event) -> bool:
 
     log("Connected")
     session = Session(client)
-    await session.setup_refresh_subscription()
+    motion_server: asyncio.AbstractServer | None = None
 
     last_poll = 0.0
     used_successfully = False
     prev_s: int | None = None
     prev_w: int | None = None
     try:
+        await session.setup_refresh_subscription()
+        motion_server = await session.start_motion_server()
         while client.is_connected and not stop_event.is_set():
             await session.tick_voice_timeout()
             now = time.time()
@@ -711,6 +779,10 @@ async def connect_and_run(address: str, stop_event: asyncio.Event) -> bool:
             except asyncio.TimeoutError:
                 pass
     finally:
+        if motion_server is not None:
+            motion_server.close()
+            await motion_server.wait_closed()
+        DESKPET_SOCKET_PATH.unlink(missing_ok=True)
         try:
             await client.disconnect()
         except BleakError:

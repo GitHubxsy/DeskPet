@@ -1,4 +1,5 @@
 #include "ble.h"
+#include "motion.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <NimBLEHIDDevice.h>
@@ -102,13 +103,21 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 // The RX characteristic carries two kinds of message, told apart by the
 // first byte: a usage payload is JSON (starts with '{'); chat traffic is
 // tagged 0x02 (text chunk), 0x04 (response complete), 0x05 (speech done),
-// 0x15 (error).
+// 0x15 (error), or 0x60 (DeskPet motion command).
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo& info) override {
         std::string val = chr->getValue();
         size_t len = val.length();
         if (len == 0) return;
         uint8_t tag = (uint8_t)val[0];
+
+        if (tag == 0x60) {
+            bool ok = len == 4 && motion_command(
+                (uint8_t)val[1], (uint8_t)val[2], (uint8_t)val[3]);
+            if (ok) ble_send_ack();
+            else ble_send_nack();
+            return;
+        }
 
         if (tag == 0x02) {  // chat text chunk
             size_t tlen = len - 1;

@@ -54,6 +54,16 @@
 #define FB_SHAKE_GAIN 1.6f
 #define FB_ROTATION_GAIN 1.0f
 #define FB_PI 3.14159265358979323846f
+#define FB_BEER_BUBBLES 52
+#define FB_FOAM_PROFILE_SIZE 1536
+#define FB_FOAM_PROFILE_CENTER (FB_FOAM_PROFILE_SIZE / 2)
+#define FB_GLASS_X0 24
+#define FB_GLASS_Y0 16
+#define FB_GLASS_X1 455
+#define FB_GLASS_Y1 466
+#define FB_GLASS_R 62
+#define FB_GLASS_INSET 7
+#define FB_BEER_FILL 0.62f
 
 struct fluid_particle_t {
     float x;
@@ -65,6 +75,15 @@ struct fluid_particle_t {
     float ox;
     float oy;
     float oz;
+};
+
+struct beer_bubble_t {
+    float x;
+    float y;
+    float z;
+    float speed;
+    float phase;
+    uint8_t radius;
 };
 
 static lv_obj_t* fb_container = nullptr;
@@ -83,6 +102,12 @@ static int16_t fb_sy[FB_PARTICLES];
 static uint8_t fb_sr[FB_PARTICLES];
 static uint16_t fb_sc[FB_PARTICLES];
 static uint16_t fb_sh[FB_PARTICLES];
+static beer_bubble_t fb_beer_bubbles[FB_BEER_BUBBLES];
+static int16_t fb_bubble_sx[FB_BEER_BUBBLES];
+static int16_t fb_bubble_sy[FB_BEER_BUBBLES];
+static uint8_t fb_bubble_sr[FB_BEER_BUBBLES];
+static int8_t fb_foam_top_profile[FB_FOAM_PROFILE_SIZE];
+static uint8_t fb_foam_depth_profile[FB_FOAM_PROFILE_SIZE];
 static uint8_t fb_disc_span[FB_DISC_MAX_R + 1][2 * FB_DISC_MAX_R + 1];
 static uint16_t fb_color_lut[FB_DEPTH_LEVELS * FB_SPEED_LEVELS];
 static uint16_t fb_highlight_lut[FB_DEPTH_LEVELS * FB_SPEED_LEVELS];
@@ -91,7 +116,9 @@ static bool fb_band_used_prev[FB_BAND_COUNT];
 static uint32_t fb_last_ms = 0;
 static uint32_t fb_rng = 0x4d595df4u;
 static bool fb_visible = false;
+static bool fb_beer_mode = false;
 static bool fb_render_tables_ready = false;
+static int8_t fb_render_theme = -1;
 static bool fb_rest_density_ready = false;
 static float fb_rest_density = 0.0f;
 static float fb_gx = 0.0f;
@@ -106,6 +133,12 @@ static float fb_wz = 0.0f;
 static float fb_prev_wx = 0.0f;
 static float fb_prev_wy = 0.0f;
 static float fb_prev_wz = 0.0f;
+static float fb_beer_surface = 120.0f;
+static float fb_beer_gx = 0.0f;
+static float fb_beer_gy = 1.0f;
+static float fb_foam_time = 0.0f;
+static float fb_foam_heave = 0.0f;
+static bool fb_foam_profile_ready = false;
 
 static uint32_t fb_rand(void) {
     fb_rng ^= fb_rng << 13;
@@ -125,9 +158,141 @@ static uint16_t rgb565(int r, int g, int b) {
     return (uint16_t)(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3));
 }
 
+static bool inside_rounded_rect(float x, float y, float x0, float y0,
+                                float x1, float y1, float radius) {
+    if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+    float cx = x < x0 + radius ? x0 + radius : (x > x1 - radius ? x1 - radius : x);
+    float cy = y < y0 + radius ? y0 + radius : (y > y1 - radius ? y1 - radius : y);
+    float dx = x - cx;
+    float dy = y - cy;
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+static int foam_profile_index(float tangent) {
+    int index = (int)tangent + FB_FOAM_PROFILE_CENTER;
+    if (index < 0) index = 0;
+    else if (index >= FB_FOAM_PROFILE_SIZE) index = FB_FOAM_PROFILE_SIZE - 1;
+    return index;
+}
+
+static void build_foam_profile(void) {
+    if (fb_foam_profile_ready) return;
+    for (int i = 0; i < FB_FOAM_PROFILE_SIZE; ++i) {
+        float t = (float)(i - FB_FOAM_PROFILE_CENTER);
+        float top = 2.8f * sinf(t * 0.034f) + 1.6f * sinf(t * 0.079f + 1.1f);
+        float depth = 52.0f + 10.0f * sinf(t * 0.021f + 0.7f) +
+                      6.0f * sinf(t * 0.061f - 0.9f);
+        if (depth < 36.0f) depth = 36.0f;
+        else if (depth > 68.0f) depth = 68.0f;
+        fb_foam_top_profile[i] = (int8_t)top;
+        fb_foam_depth_profile[i] = (uint8_t)depth;
+    }
+    fb_foam_profile_ready = true;
+}
+
+static float beer_tangent_at(float x, float y) {
+    return -fb_beer_gy * x + fb_beer_gx * y;
+}
+
+static float beer_surface_at(float x, float y) {
+    float tangent = beer_tangent_at(x, y);
+    int index = foam_profile_index(tangent + fb_foam_time * 13.0f);
+    return fb_beer_surface + fb_foam_heave + fb_foam_top_profile[index];
+}
+
+static float beer_foam_depth_at(float x, float y) {
+    float tangent = beer_tangent_at(x, y);
+    int index = foam_profile_index(tangent - fb_foam_time * 7.0f);
+    return (float)fb_foam_depth_profile[index];
+}
+
+static uint16_t beer_foam_pixel(float tangent, float depth, float foam_depth) {
+    float vertical = depth / foam_depth;
+    int base_r = (int)(253 - 25 * vertical);
+    int base_g = (int)(249 - 57 * vertical);
+    int base_b = (int)(226 - 116 * vertical);
+
+    int u = (int)(tangent + fb_foam_time * 10.0f) + FB_FOAM_PROFILE_CENTER;
+    int v = (int)(depth + fb_foam_time * 4.0f);
+    if (u < 0) u = 0;
+    int cell_x = u / 9;
+    int cell_y = v / 9;
+    int local_x = u - cell_x * 9;
+    int local_y = v - cell_y * 9;
+    uint32_t hash = (uint32_t)(cell_x * 73856093u) ^
+                    (uint32_t)(cell_y * 19349663u) ^ 0x9e3779b9u;
+
+    if ((hash & 0xffu) < 205u) {
+        int center_x = 2 + (int)((hash >> 8) & 3u);
+        int center_y = 2 + (int)((hash >> 10) & 3u);
+        int radius = 1 + (int)((hash >> 12) % 3u);
+        int dx = local_x - center_x;
+        int dy = local_y - center_y;
+        int d2 = dx * dx + dy * dy;
+        int r2 = radius * radius;
+        if (d2 <= r2) {
+            int inner = radius - 1;
+            if (inner < 0) inner = 0;
+            if (d2 > inner * inner) return rgb565(202, 165, 99);
+            if (((hash >> 16) & 7u) == 0u) return rgb565(194, 126, 34);
+            return rgb565(255, 252, 232);
+        }
+    }
+
+    return rgb565(base_r, base_g, base_b);
+}
+
+static void update_beer_surface(void) {
+    float len = sqrtf(fb_gx * fb_gx + fb_gy * fb_gy);
+    if (len > 0.16f) {
+        float target_x = fb_gx / len;
+        float target_y = fb_gy / len;
+        fb_beer_gx += (target_x - fb_beer_gx) * 0.22f;
+        fb_beer_gy += (target_y - fb_beer_gy) * 0.22f;
+        float smooth_len = sqrtf(fb_beer_gx * fb_beer_gx + fb_beer_gy * fb_beer_gy);
+        if (smooth_len > 0.001f) {
+            fb_beer_gx /= smooth_len;
+            fb_beer_gy /= smooth_len;
+        }
+    }
+
+    const float x0 = FB_GLASS_X0 + FB_GLASS_INSET;
+    const float y0 = FB_GLASS_Y0 + FB_GLASS_INSET;
+    const float x1 = FB_GLASS_X1 - FB_GLASS_INSET;
+    const float y1 = FB_GLASS_Y1 - FB_GLASS_INSET;
+    float corners[4] = {
+        x0 * fb_beer_gx + y0 * fb_beer_gy,
+        x1 * fb_beer_gx + y0 * fb_beer_gy,
+        x0 * fb_beer_gx + y1 * fb_beer_gy,
+        x1 * fb_beer_gx + y1 * fb_beer_gy,
+    };
+    float min_c = corners[0];
+    float max_c = corners[0];
+    for (int i = 1; i < 4; ++i) {
+        if (corners[i] < min_c) min_c = corners[i];
+        if (corners[i] > max_c) max_c = corners[i];
+    }
+    fb_beer_surface = max_c - FB_BEER_FILL * (max_c - min_c);
+}
+
 static void speed_color(float t, int* r, int* g, int* b) {
     if (t > 1.0f) t = 1.0f;
     if (t < 0.0f) t = 0.0f;
+
+    if (fb_beer_mode) {
+        if (t < 0.55f) {
+            float f = t / 0.55f;
+            *r = (int)(185 + (232 - 185) * f);
+            *g = (int)(72 + (119 - 72) * f);
+            *b = (int)(4 + (8 - 4) * f);
+        } else {
+            float f = (t - 0.55f) / 0.45f;
+            *r = (int)(232 + (255 - 232) * f);
+            *g = (int)(119 + (183 - 119) * f);
+            *b = (int)(8 + (28 - 8) * f);
+        }
+        return;
+    }
 
     if (t < 0.45f) {
         float f = t / 0.45f;
@@ -148,19 +313,26 @@ static void speed_color(float t, int* r, int* g, int* b) {
 }
 
 static void build_render_tables(void) {
-    if (fb_render_tables_ready) return;
-
-    for (int r = 0; r <= FB_DISC_MAX_R; ++r) {
-        for (int dy = -r; dy <= r; ++dy) {
-            fb_disc_span[r][dy + r] =
-                (uint8_t)(sqrtf((float)(r * r - dy * dy)) + 0.5f);
+    build_foam_profile();
+    if (!fb_render_tables_ready) {
+        for (int r = 0; r <= FB_DISC_MAX_R; ++r) {
+            for (int dy = -r; dy <= r; ++dy) {
+                fb_disc_span[r][dy + r] =
+                    (uint8_t)(sqrtf((float)(r * r - dy * dy)) + 0.5f);
+            }
         }
+        for (int b = 0; b < FB_BAND_COUNT; ++b) fb_band_used_prev[b] = true;
+        fb_render_tables_ready = true;
     }
+
+    int8_t theme = fb_beer_mode ? 1 : 0;
+    if (fb_render_theme == theme) return;
 
     for (int d = 0; d < FB_DEPTH_LEVELS; ++d) {
         float depth_t = (FB_DEPTH_LEVELS > 1) ?
             (float)d / (float)(FB_DEPTH_LEVELS - 1) : 0.0f;
-        float dim = 0.60f + 0.40f * (1.0f - depth_t);
+        float dim = (fb_beer_mode ? 0.72f : 0.60f) +
+                    (fb_beer_mode ? 0.28f : 0.40f) * (1.0f - depth_t);
         for (int s = 0; s < FB_SPEED_LEVELS; ++s) {
             float linear = (FB_SPEED_LEVELS > 1) ?
                 (float)s / (float)(FB_SPEED_LEVELS - 1) : 0.0f;
@@ -170,15 +342,14 @@ static void build_render_tables(void) {
             fb_color_lut[d * FB_SPEED_LEVELS + s] =
                 rgb565((int)(r0 * dim), (int)(g0 * dim), (int)(b0 * dim));
 
-            int hr = (int)((r0 + (255 - r0) * 0.55f) * dim);
-            int hg = (int)((g0 + (255 - g0) * 0.55f) * dim);
-            int hb = (int)((b0 + (255 - b0) * 0.55f) * dim);
+            float highlight = fb_beer_mode ? 0.34f : 0.55f;
+            int hr = (int)((r0 + (255 - r0) * highlight) * dim);
+            int hg = (int)((g0 + (255 - g0) * highlight) * dim);
+            int hb = (int)((b0 + (255 - b0) * highlight) * dim);
             fb_highlight_lut[d * FB_SPEED_LEVELS + s] = rgb565(hr, hg, hb);
         }
     }
-
-    for (int b = 0; b < FB_BAND_COUNT; ++b) fb_band_used_prev[b] = true;
-    fb_render_tables_ready = true;
+    fb_render_theme = theme;
 }
 
 static void draw_disc_band(int cx, int cy, int r, uint16_t color, int band_y0, int band_h) {
@@ -205,6 +376,66 @@ static void draw_disc_band(int cx, int cy, int r, uint16_t color, int band_y0, i
     }
 }
 
+static void draw_beer_glass_band(int band_y0, int band_h) {
+    const float ix0 = FB_GLASS_X0 + FB_GLASS_INSET;
+    const float iy0 = FB_GLASS_Y0 + FB_GLASS_INSET;
+    const float ix1 = FB_GLASS_X1 - FB_GLASS_INSET;
+    const float iy1 = FB_GLASS_Y1 - FB_GLASS_INSET;
+    const float inner_r = FB_GLASS_R - FB_GLASS_INSET;
+
+    for (int row = 0; row < band_h; ++row) {
+        int y = band_y0 + row;
+        uint16_t* dst = fb_band_buf + row * FB_W;
+        for (int x = 0; x < FB_W; ++x) {
+            bool outer = inside_rounded_rect((float)x, (float)y, FB_GLASS_X0, FB_GLASS_Y0,
+                                             FB_GLASS_X1, FB_GLASS_Y1, FB_GLASS_R);
+            if (!outer) {
+                dst[x] = 0x0000;
+                continue;
+            }
+
+            bool inner = inside_rounded_rect((float)x, (float)y, ix0, iy0, ix1, iy1, inner_r);
+            if (!inner) {
+                int edge = 105;
+                if (x < FB_GLASS_X0 + 11 || y < FB_GLASS_Y0 + 11) edge = 188;
+                else if (x > FB_GLASS_X1 - 11 || y > FB_GLASS_Y1 - 11) edge = 66;
+                dst[x] = rgb565(edge, edge + 7, edge + 5);
+                continue;
+            }
+
+            float coord = x * fb_beer_gx + y * fb_beer_gy;
+            float local_surface = beer_surface_at((float)x, (float)y);
+            if (coord < local_surface) {
+                dst[x] = rgb565(3, 2, 1);
+                continue;
+            }
+
+            float depth = coord - local_surface;
+            float foam_depth = beer_foam_depth_at((float)x, (float)y);
+            if (depth < foam_depth) {
+                dst[x] = beer_foam_pixel(beer_tangent_at((float)x, (float)y),
+                                         depth, foam_depth);
+                continue;
+            }
+
+            float beer_depth = (depth - foam_depth) / 330.0f;
+            if (beer_depth > 1.0f) beer_depth = 1.0f;
+            float side = fabsf(x - FB_W * 0.5f) / 214.0f;
+            if (side > 1.0f) side = 1.0f;
+            float shade = 1.0f - 0.24f * side;
+            int r = (int)((236 - 45 * beer_depth) * shade);
+            int g = (int)((112 - 50 * beer_depth) * shade);
+            int b = (int)((7 - 4 * beer_depth) * shade);
+            if (x >= 53 && x <= 62) {
+                r += 18;
+                g += 11;
+                b += 5;
+            }
+            dst[x] = rgb565(r, g, b);
+        }
+    }
+}
+
 static void sort_particles_back_to_front(void) {
     for (int i = 0; i < FB_PARTICLES; ++i) fb_order[i] = (uint16_t)i;
 
@@ -218,6 +449,71 @@ static void sort_particles_back_to_front(void) {
                 j -= gap;
             }
             fb_order[j] = v;
+        }
+    }
+}
+
+static void reset_beer_bubble(int i) {
+    beer_bubble_t* bubble = &fb_beer_bubbles[i];
+    const float ix0 = FB_GLASS_X0 + FB_GLASS_INSET + 4.0f;
+    const float iy0 = FB_GLASS_Y0 + FB_GLASS_INSET + 4.0f;
+    const float ix1 = FB_GLASS_X1 - FB_GLASS_INSET - 4.0f;
+    const float iy1 = FB_GLASS_Y1 - FB_GLASS_INSET - 4.0f;
+    bubble->x = FB_W * 0.5f;
+    bubble->y = iy1 - 40.0f;
+    for (int attempt = 0; attempt < 24; ++attempt) {
+        float x = ix0 + fb_rand_unit() * (ix1 - ix0);
+        float y = iy0 + fb_rand_unit() * (iy1 - iy0);
+        float c = x * fb_beer_gx + y * fb_beer_gy;
+        if (c > beer_surface_at(x, y) + beer_foam_depth_at(x, y) + 18.0f &&
+            inside_rounded_rect(x, y, ix0, iy0, ix1, iy1,
+                                FB_GLASS_R - FB_GLASS_INSET - 4.0f)) {
+            bubble->x = x;
+            bubble->y = y;
+            break;
+        }
+    }
+    bubble->z = 5.0f + fb_rand_unit() * (FB_D - 10.0f);
+    bubble->speed = 30.0f + fb_rand_unit() * 42.0f;
+    bubble->phase = fb_rand_unit() * 2.0f * FB_PI;
+    bubble->radius = (uint8_t)(2 + (fb_rand() % 3));
+}
+
+static void reset_beer_bubbles(void) {
+    update_beer_surface();
+    for (int i = 0; i < FB_BEER_BUBBLES; ++i) reset_beer_bubble(i);
+}
+
+static void update_beer_bubbles(float dt) {
+    if (!fb_beer_mode) return;
+    fb_foam_time += dt;
+    if (fb_foam_time > 120.0f) fb_foam_time -= 120.0f;
+    fb_foam_heave = 2.2f * sinf(fb_foam_time * 1.15f);
+    update_beer_surface();
+    float tangent_x = -fb_beer_gy;
+    float tangent_y = fb_beer_gx;
+
+    for (int i = 0; i < FB_BEER_BUBBLES; ++i) {
+        beer_bubble_t* bubble = &fb_beer_bubbles[i];
+        bubble->phase += dt * (1.7f + 0.03f * bubble->speed);
+        float drift = sinf(bubble->phase) * 7.0f;
+        bubble->x += (-fb_beer_gx * bubble->speed + tangent_x * drift) * dt;
+        bubble->y += (-fb_beer_gy * bubble->speed + tangent_y * drift) * dt;
+        bubble->z += cosf(bubble->phase * 0.73f) * 3.0f * dt;
+
+        float c = bubble->x * fb_beer_gx + bubble->y * fb_beer_gy;
+        float foam_bottom = beer_surface_at(bubble->x, bubble->y) +
+                            beer_foam_depth_at(bubble->x, bubble->y);
+        bool in_glass = inside_rounded_rect(
+            bubble->x, bubble->y,
+            FB_GLASS_X0 + FB_GLASS_INSET + 3.0f,
+            FB_GLASS_Y0 + FB_GLASS_INSET + 3.0f,
+            FB_GLASS_X1 - FB_GLASS_INSET - 3.0f,
+            FB_GLASS_Y1 - FB_GLASS_INSET - 3.0f,
+            FB_GLASS_R - FB_GLASS_INSET - 3.0f);
+        if (c <= foam_bottom + 2.0f || !in_glass ||
+            bubble->z < 4.0f || bubble->z > FB_D - 4.0f) {
+            reset_beer_bubble(i);
         }
     }
 }
@@ -256,13 +552,43 @@ static void project_particles(void) {
         int b1 = bottom >= FB_H ? (FB_BAND_COUNT - 1) : bottom / FB_BAND_ROWS;
         for (int b = b0; b <= b1; ++b) fb_band_used[b] = true;
     }
+
+}
+
+static void project_beer_bubbles(void) {
+    update_beer_surface();
+    for (int band = 0; band < FB_BAND_COUNT; ++band) fb_band_used[band] = true;
+    for (int i = 0; i < FB_BEER_BUBBLES; ++i) {
+        const beer_bubble_t* bubble = &fb_beer_bubbles[i];
+        float s = FB_PROJ_FOCAL / (FB_PROJ_FOCAL + bubble->z);
+        int x = (int)((FB_W * 0.5f) + (bubble->x - FB_W * 0.5f) * s + 0.5f);
+        int y = (int)((FB_H * 0.5f) + (bubble->y - FB_H * 0.5f) * s + 0.5f);
+        int radius = (int)(bubble->radius * s + 0.5f);
+        if (radius < 1) radius = 1;
+        float c = x * fb_beer_gx + y * fb_beer_gy;
+        bool visible = c >= beer_surface_at((float)x, (float)y) +
+                            beer_foam_depth_at((float)x, (float)y) + 1.0f &&
+            inside_rounded_rect((float)x, (float)y,
+                FB_GLASS_X0 + FB_GLASS_INSET + 2.0f,
+                FB_GLASS_Y0 + FB_GLASS_INSET + 2.0f,
+                FB_GLASS_X1 - FB_GLASS_INSET - 2.0f,
+                FB_GLASS_Y1 - FB_GLASS_INSET - 2.0f,
+                FB_GLASS_R - FB_GLASS_INSET - 2.0f);
+        fb_bubble_sx[i] = (int16_t)x;
+        fb_bubble_sy[i] = (int16_t)y;
+        fb_bubble_sr[i] = visible ? (uint8_t)radius : 0;
+    }
 }
 
 static void draw_frame(void) {
     if (!fb_band_buf || !gfx) return;
     build_render_tables();
-    sort_particles_back_to_front();
-    project_particles();
+    if (fb_beer_mode) {
+        project_beer_bubbles();
+    } else {
+        sort_particles_back_to_front();
+        project_particles();
+    }
 
     for (int band = 0; band < FB_BAND_COUNT; ++band) {
         if (!fb_band_used[band] && !fb_band_used_prev[band]) continue;
@@ -271,21 +597,42 @@ static void draw_frame(void) {
         if (band_h > FB_BAND_ROWS) band_h = FB_BAND_ROWS;
         memset(fb_band_buf, 0, FB_W * band_h * sizeof(uint16_t));
 
+        if (fb_beer_mode) draw_beer_glass_band(band_y0, band_h);
+
         if (!fb_band_used[band]) {
             gfx->draw16bitRGBBitmap(0, band_y0, fb_band_buf, FB_W, band_h);
             continue;
         }
 
-        for (int oi = 0; oi < FB_PARTICLES; ++oi) {
-            int idx = fb_order[oi];
-            int x = fb_sx[idx];
-            int y = fb_sy[idx];
-            int r = fb_sr[idx];
-            if (y + r < band_y0 || y - r >= band_y0 + band_h) continue;
-            draw_disc_band(x, y, r, fb_sc[idx], band_y0, band_h);
-            if (r >= 3) {
-                draw_disc_band(x - r / 3, y - r / 3, r / 2, fb_sh[idx], band_y0, band_h);
+        if (!fb_beer_mode) {
+            for (int oi = 0; oi < FB_PARTICLES; ++oi) {
+                int idx = fb_order[oi];
+                int x = fb_sx[idx];
+                int y = fb_sy[idx];
+                int r = fb_sr[idx];
+                if (y + r < band_y0 || y - r >= band_y0 + band_h) continue;
+                draw_disc_band(x, y, r, fb_sc[idx], band_y0, band_h);
+                if (r >= 3) {
+                    draw_disc_band(x - r / 3, y - r / 3, r / 2,
+                                   fb_sh[idx], band_y0, band_h);
+                }
             }
+        }
+
+        if (fb_beer_mode) {
+            for (int i = 0; i < FB_BEER_BUBBLES; ++i) {
+                int x = fb_bubble_sx[i];
+                int y = fb_bubble_sy[i];
+                int r = fb_bubble_sr[i];
+                if (r < 1) continue;
+                if (y + r < band_y0 || y - r >= band_y0 + band_h) continue;
+                draw_disc_band(x, y, r + 1, rgb565(255, 218, 92), band_y0, band_h);
+                draw_disc_band(x, y, r, rgb565(255, 245, 188), band_y0, band_h);
+                if (r >= 2) {
+                    draw_disc_band(x + 1, y + 1, r - 1, rgb565(221, 119, 8), band_y0, band_h);
+                }
+            }
+
         }
 
         gfx->draw16bitRGBBitmap(0, band_y0, fb_band_buf, FB_W, band_h);
@@ -631,6 +978,11 @@ static void step_sim(float dt) {
     const bool rotating = (w2 > 1e-8f ||
         (alpha_x * alpha_x + alpha_y * alpha_y + alpha_z * alpha_z) > 1e-8f);
 
+    if (fb_beer_mode) {
+        update_beer_bubbles(real_dt);
+        return;
+    }
+
     for (int i = 0; i < FB_PARTICLES; ++i) {
         fluid_particle_t* p = &fb_particles[i];
         p->ox = p->x;
@@ -715,7 +1067,8 @@ void fluidbox_init(lv_obj_t* parent) {
     lv_obj_add_flag(fb_container, LV_OBJ_FLAG_HIDDEN);
 }
 
-void fluidbox_show(void) {
+static void fluidbox_show_mode(bool beer_mode) {
+    fb_beer_mode = beer_mode;
     fb_visible = true;
     fb_last_ms = lv_tick_get();
     fb_gx = 0.0f;
@@ -727,10 +1080,23 @@ void fluidbox_show(void) {
     fb_wx = fb_wy = fb_wz = 0.0f;
     fb_prev_wx = fb_prev_wy = fb_prev_wz = 0.0f;
     for (int b = 0; b < FB_BAND_COUNT; ++b) fb_band_used_prev[b] = true;
+    if (fb_beer_mode) {
+        fb_foam_time = 0.0f;
+        fb_foam_heave = 0.0f;
+        reset_beer_bubbles();
+    }
     imu_lock_rotation(true);
     if (fb_container) lv_obj_clear_flag(fb_container, LV_OBJ_FLAG_HIDDEN);
     if (gfx) gfx->fillScreen(0x0000);
     draw_frame();
+}
+
+void fluidbox_show(void) {
+    fluidbox_show_mode(false);
+}
+
+void fluidbox_show_beer(void) {
+    fluidbox_show_mode(true);
 }
 
 void fluidbox_hide(void) {

@@ -1364,7 +1364,7 @@ static screen_t prev_non_splash_screen = SCREEN_CHAT;
 static void apply_battery_visibility(void) {
     if (!battery_img) return;
     if (current_screen == SCREEN_SPLASH || current_screen == SCREEN_CHAT ||
-        current_screen == SCREEN_FLUIDBOX) {
+        current_screen == SCREEN_FLUIDBOX || current_screen == SCREEN_BEERBOX) {
         lv_obj_add_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_clear_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
@@ -1404,6 +1404,9 @@ void ui_show_screen(screen_t screen) {
     case SCREEN_FLUIDBOX:
         fluidbox_show();
         break;
+    case SCREEN_BEERBOX:
+        fluidbox_show_beer();
+        break;
     case SCREEN_CHAT:
         lv_obj_clear_flag(chat_container, LV_OBJ_FLAG_HIDDEN);
         ble_chat_reset();
@@ -1422,7 +1425,8 @@ void ui_show_screen(screen_t screen) {
 
     // Hide the logo overlay on Splash and Chat so those screens keep a clean canvas.
     if (logo_img) {
-        if (screen == SCREEN_SPLASH || screen == SCREEN_CHAT || screen == SCREEN_FLUIDBOX) {
+        if (screen == SCREEN_SPLASH || screen == SCREEN_CHAT ||
+            screen == SCREEN_FLUIDBOX || screen == SCREEN_BEERBOX) {
             lv_obj_add_flag(logo_img, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_clear_flag(logo_img, LV_OBJ_FLAG_HIDDEN);
@@ -1440,7 +1444,8 @@ void ui_cycle_screen(void) {
     case SCREEN_USAGE:     next = SCREEN_COUNTDOWN; break;
     case SCREEN_COUNTDOWN: next = SCREEN_CLOCK; break;
     case SCREEN_CLOCK:     next = SCREEN_FLUIDBOX; break;
-    case SCREEN_FLUIDBOX:  next = SCREEN_CHAT; break;
+    case SCREEN_FLUIDBOX:  next = SCREEN_BEERBOX; break;
+    case SCREEN_BEERBOX:   next = SCREEN_CHAT; break;
     case SCREEN_CHAT:      next = SCREEN_SPLASH; break;
     case SCREEN_LIGHT:     next = SCREEN_POMODORO; break;
     case SCREEN_POMODORO:  next = SCREEN_USAGE; break;

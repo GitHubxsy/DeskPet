@@ -223,6 +223,12 @@ static void check_serial_cmd() {
             cmd_buf[cmd_pos] = '\0';
             if (strcmp(cmd_buf, "screenshot") == 0) {
                 send_screenshot();
+            } else if (strcmp(cmd_buf, "screen beer") == 0) {
+                ui_show_screen(SCREEN_BEERBOX);
+                Serial.println("SCREEN_BEERBOX");
+            } else if (strcmp(cmd_buf, "screen fluid") == 0) {
+                ui_show_screen(SCREEN_FLUIDBOX);
+                Serial.println("SCREEN_FLUIDBOX");
             } else if (strncmp(cmd_buf, "deskpet ", 8) == 0) {
                 int id = atoi(cmd_buf + 8);
                 if (id >= 0 && id < DESKPET_ANIM_COUNT) {
@@ -328,7 +334,8 @@ static void handle_rotation_change(void) {
     static uint8_t  ramp_step = 0;  // 0=idle, 1-4=ramping
     static uint32_t ramp_last = 0;
 
-    if (ui_get_current_screen() == SCREEN_FLUIDBOX) return;
+    if (ui_get_current_screen() == SCREEN_FLUIDBOX ||
+        ui_get_current_screen() == SCREEN_BEERBOX) return;
 
     uint8_t rot = imu_get_rotation();
     if (rot != last_rotation) {

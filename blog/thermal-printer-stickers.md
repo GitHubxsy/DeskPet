@@ -8,6 +8,10 @@
 
 ![一张热敏标签上印好的黑白四格](images/thermal-printer-stickers/dinosaur.jpg)
 
+![桌上并排放着腊肠犬和海豚的两张四格贴纸](images/thermal-printer-stickers/printed-pair.jpg)
+
 书桌下的抽屉上，已经贴了一排歪歪斜斜的小画。下次经过，只要问一句“企鹅藏在哪儿？”，这些贴纸又能陪我们玩一轮。
 
 ![书桌上的面单机和剪刀，抽屉上贴着剪开的漫画](images/thermal-printer-stickers/drawers.jpg)
+
+![孩子站在贴着漫画的抽屉前](images/thermal-printer-stickers/sticker-game.jpg)

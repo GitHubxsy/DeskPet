@@ -1,16 +1,16 @@
-# 把闲置的热敏打印机用起来，给两岁小朋友打贴纸
+# 用闲置的热敏打印机打漫画，给孩子玩的那份怎么选纸
 
-家里有台闲置的汉印 N41BT，原来用来打快递面单。现在，同一台机器打出来的是 10 厘米见方的黑白贴纸，正好拿来和家里两岁的小女孩做游戏。
+家里有台闲置的汉印 N41BT，原来用来打快递面单。这次我用它把 AI 画的无字四格印在 10 厘米见方的标签上，剪开贴在抽屉上，和两岁的小朋友玩“找企鹅”。照片记录的是这次试打。
 
 ![装着方形标签纸的汉印热敏打印机](images/thermal-printer-stickers/printer.jpg)
 
-我让 AI 画几张无字四格，挑喜欢的印出来。一张标签就是一个小故事，可以整张拿着一起看，也可以沿格子剪开，让她挑一格，自己揭下来贴。
+**继续用这台机器，选厂家明确标注“无酚显色剂”（phenol-free）的热敏纸。** 显色剂在纸张涂层里。有些热敏纸用双酚 A（BPA）显色，有些标注“无 BPA”的纸改用了双酚 S（BPS）。双酚 A 可干扰内分泌，并具有生殖毒性。这卷纸的配方尚未核实，仅凭它是热敏纸，无法判断这次接触是否增加患癌风险。[欧洲化学品管理局的双酚说明](https://echa.europa.eu/hot-topics/bisphenols) · [加拿大卫生部的双酚 A 资料](https://www.canada.ca/en/health-canada/services/environmental-workplace-health/reports-publications/environmental-contaminants/fifth-report-human-biomonitoring/page-3.html)
 
 ![一张热敏标签上印好的黑白四格](images/thermal-printer-stickers/dinosaur.jpg)
 
 ![桌上并排放着腊肠犬和海豚的两张四格贴纸](images/thermal-printer-stickers/printed-pair.jpg)
 
-书桌下的抽屉上，已经贴了一排歪歪斜斜的小画。下次经过，只要问一句“企鹅藏在哪儿？”，这些贴纸又能陪我们玩一轮。
+**给两岁孩子反复拿着玩的那份，优先用普通纸。** 面单机留给大人试版，同一份漫画可以用喷墨或激光打印机印在普通纸上。孩子挑一格，大人帮她贴，照样可以玩“找企鹅”，也减少了她摸到热敏涂层或把热敏纸放进嘴里的机会。[美国华盛顿州生态厅建议让热敏小票远离儿童](https://apps.ecology.wa.gov/publications/documents/2504003.pdf#page=19)
 
 ![书桌上的面单机和剪刀，抽屉上贴着剪开的漫画](images/thermal-printer-stickers/drawers.jpg)
 
